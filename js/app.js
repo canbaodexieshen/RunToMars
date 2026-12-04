@@ -53,6 +53,7 @@
   const dropzone = document.getElementById('dropzone');
   const dropzoneTitle = document.getElementById('dropzoneTitle');
   const fileInput = document.getElementById('fileInput');
+  const pasteClipboardBtn = document.getElementById('pasteClipboardBtn');
   const listSection = document.getElementById('listSection');
   const fileListEl = document.getElementById('fileList');
   const countLabel = document.getElementById('countLabel');
@@ -205,6 +206,136 @@
     dropzone.classList.remove('dragover');
     if (e.dataTransfer && e.dataTransfer.files.length > 0) {
       handleFiles(Array.from(e.dataTransfer.files));
+    }
+  });
+
+  // 检测 ArrayBuffer 是否包含 .FIT 头部魔数
+  function isFitMagicBuffer(buf) {
+    if (!buf || buf.byteLength < 14) return false;
+    const b = new Uint8Array(buf);
+    return (
+      (b[0] === 12 || b[0] === 14) &&
+      b[8] === 0x2e &&
+      b[9] === 0x46 &&
+      b[10] === 0x49 &&
+      b[11] === 0x54
+    );
+  }
+
+  // 尝试从粘贴文本解析 GPX 或 Base64 FIT
+  function tryExtractFileFromText(text) {
+    if (!text) return null;
+    const trimmed = text.trim();
+    if (/<gpx[\s>]/i.test(trimmed)) {
+      return new File([trimmed], `clipboard_${Date.now()}.gpx`, {
+        type: 'application/gpx+xml',
+      });
+    }
+    // 兼容 Base64 编码的 FIT（如通过 iOS 快捷指令写入剪贴板）
+    const cleanB64 = trimmed.replace(/\s+/g, '');
+    if (cleanB64.length >= 24 && /^[A-Za-z0-9+/=]+$/.test(cleanB64)) {
+      try {
+        const bin = atob(cleanB64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        if (isFitMagicBuffer(bytes.buffer)) {
+          return new File([bytes.buffer], `clipboard_${Date.now()}.fit`, {
+            type: 'application/vnd.ant.fit',
+          });
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  // 点击「从剪贴板导入」按钮（支持异步 Clipboard API，兼容二进制 FIT、GPX XML 与 Base64 FIT）
+  pasteClipboardBtn.addEventListener('click', async () => {
+    if (!navigator.clipboard) {
+      showToast('当前浏览器环境不支持剪贴板 API（需在 HTTPS 下使用）');
+      return;
+    }
+
+    const foundFiles = [];
+    let sawOnlyText = false;
+
+    try {
+      if (typeof navigator.clipboard.read === 'function') {
+        const items = await navigator.clipboard.read();
+        for (const clipItem of items) {
+          for (const type of clipItem.types) {
+            const lower = type.toLowerCase();
+            if (
+              lower.includes('fit') ||
+              lower === 'application/octet-stream' ||
+              lower === 'public.data'
+            ) {
+              const blob = await clipItem.getType(type);
+              const buf = await blob.arrayBuffer();
+              if (isFitMagicBuffer(buf)) {
+                foundFiles.push(
+                  new File([buf], `clipboard_${Date.now()}.fit`, {
+                    type: 'application/vnd.ant.fit',
+                  })
+                );
+              }
+            } else if (
+              lower.includes('gpx') ||
+              lower.includes('xml') ||
+              lower === 'text/plain'
+            ) {
+              const blob = await clipItem.getType(type);
+              const text = await blob.text();
+              const extracted = tryExtractFileFromText(text);
+              if (extracted) {
+                foundFiles.push(extracted);
+              } else if (text.trim().length > 0) {
+                sawOnlyText = true;
+              }
+            }
+          }
+        }
+      } else if (typeof navigator.clipboard.readText === 'function') {
+        const text = await navigator.clipboard.readText();
+        const extracted = tryExtractFileFromText(text);
+        if (extracted) {
+          foundFiles.push(extracted);
+        } else if (text.trim().length > 0) {
+          sawOnlyText = true;
+        }
+      }
+    } catch (err) {
+      if (err && err.name === 'NotAllowedError') {
+        showToast('未获得剪贴板读取权限，请在系统提示时点击“粘贴”');
+        return;
+      }
+      showToast('剪贴板读取失败：iOS Safari 限制读取二进制文件，建议先保存到“文件”');
+      return;
+    }
+
+    if (foundFiles.length > 0) {
+      await handleFiles(foundFiles);
+      showToast(`已从剪贴板导入 ${foundFiles.length} 个轨迹文件`);
+    } else if (sawOnlyText) {
+      showToast('iOS 剪贴板仅返回了文件名文本，未暴露 .fit 二进制，建议先保存到“文件”或配合快捷指令 Base64 拷贝');
+    } else {
+      showToast('剪贴板中未检测到 .fit / .gpx 数据（iOS Safari 暂不开放二进制文件剪贴板）');
+    }
+  });
+
+  // 支持全局粘贴事件（桌面端 Ctrl/Cmd+V 或系统粘贴菜单直接粘贴文件）
+  document.addEventListener('paste', (e) => {
+    const dt = e.clipboardData;
+    if (!dt) return;
+    if (dt.files && dt.files.length > 0) {
+      e.preventDefault();
+      handleFiles(Array.from(dt.files));
+      return;
+    }
+    const text = dt.getData('text/plain');
+    const extracted = tryExtractFileFromText(text);
+    if (extracted) {
+      e.preventDefault();
+      handleFiles([extracted]);
     }
   });
 
@@ -477,30 +608,43 @@
     }
 
     if (btn.dataset.action === 'share') {
-      try {
-        const shareFile = new File([item.result.buffer], outName, {
-          type: mimeType,
-        });
-        if (navigator.canShare && navigator.canShare({ files: [shareFile] })) {
-          await navigator.share({
-            files: [shareFile],
-            title: outName,
+      // 优化 iOS Share Sheet 对 HealthFit 的 UTI 匹配：
+      // 1) 绝不同时传 title/text（否则 iOS 会按混合内容过滤掉只接收单文件 UTI 的 HealthFit）
+      // 2) .fit 优先传空 MIME（让 iOS 严格按 .fit 后缀识别为 FIT record UTI），其次 application/vnd.ant.fit，最后兜底
+      const candidateMimes =
+        item.ext === 'fit'
+          ? ['', 'application/vnd.ant.fit', 'application/octet-stream']
+          : ['application/gpx+xml', '', 'application/xml'];
+
+      let shareFile = null;
+      if (navigator.canShare) {
+        for (const m of candidateMimes) {
+          const candidate = new File([item.result.buffer], outName, {
+            type: m,
           });
-        } else {
-          triggerBlobDownload(
-            new Blob([item.result.buffer], { type: mimeType }),
-            outName
-          );
-          showToast('当前环境不支持系统分享面板，已自动下载文件');
+          try {
+            if (navigator.canShare({ files: [candidate] })) {
+              shareFile = candidate;
+              break;
+            }
+          } catch (_) {}
         }
-      } catch (err) {
-        if (err && err.name === 'AbortError') return;
-        triggerBlobDownload(
-          new Blob([item.result.buffer], { type: mimeType }),
-          outName
-        );
-        showToast('分享未完成，已自动下载文件');
       }
+
+      if (shareFile) {
+        try {
+          await navigator.share({ files: [shareFile] });
+          return;
+        } catch (err) {
+          if (err && err.name === 'AbortError') return;
+        }
+      }
+
+      triggerBlobDownload(
+        new Blob([item.result.buffer], { type: mimeType }),
+        outName
+      );
+      showToast('当前环境不支持直接分享该格式，已自动下载文件');
     }
   });
 

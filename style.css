@@ -291,6 +291,39 @@ body.modal-open {
   align-items: center;
 }
 
+/* 剪贴板快捷导入行 */
+.quick-import-row {
+  margin-top: 10px;
+}
+
+.clipboard-btn {
+  width: 100%;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 40px;
+  padding: 8px 14px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.clipboard-btn:hover {
+  background: var(--surface-subtle);
+  border-color: var(--border-strong);
+}
+
+.clipboard-btn:active {
+  opacity: 0.8;
+}
+
 /* File List & Cards */
 .list-header {
   display: flex;
