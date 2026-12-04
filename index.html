@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#09090b" media="(prefers-color-scheme: dark)" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="轨迹纠偏" />
+  <meta name="description" content="纯前端无损 COROS 高驰 FIT/GPX 运动轨迹坐标转换器（WGS-84 ↔ GCJ-02），完美适配 HealthFit 与 Apple 健身。" />
+  <title>COROS 运动轨迹无损坐标转换器</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <main class="container">
+    <header class="header">
+      <div class="header-top">
+        <div class="title-group">
+          <h1>COROS 轨迹无损转换</h1>
+          <span class="badge-local">纯本地离线</span>
+        </div>
+        <button
+          type="button"
+          id="settingsBtn"
+          class="icon-btn"
+          aria-label="打开高级设置"
+          aria-haspopup="dialog"
+          aria-controls="settingsModal"
+          title="高级设置"
+        >
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </button>
+      </div>
+      <p>原位覆写 .fit 二进制与 .gpx 经纬度，100% 保留心率、步频、功率、海拔与时间戳</p>
+    </header>
+
+    <section class="segmented" role="tablist" aria-label="坐标系转换方向">
+      <button type="button" class="seg-btn active" role="tab" aria-selected="true" data-mode="wgs2gcj">
+        WGS-84 → GCJ-02
+        <small>高驰导出 → 苹果健康 / HealthFit</small>
+      </button>
+      <button type="button" class="seg-btn" role="tab" aria-selected="false" data-mode="gcj2wgs">
+        GCJ-02 → WGS-84
+        <small>火星坐标 → 还原标准坐标</small>
+      </button>
+    </section>
+
+    <section id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="选择或拖入 FIT 或 GPX 文件">
+      <div class="dropzone-icon" aria-hidden="true">⇄</div>
+      <div class="dropzone-text">
+        <div id="dropzoneTitle" class="dropzone-title">点击选择或拖入 .fit / .gpx 文件</div>
+        <div id="dropzoneSub" class="dropzone-sub">支持多文件混合批量导入 · 选完即转 · 零网络上传</div>
+      </div>
+      <span class="dropzone-compact-cta" aria-hidden="true">+ 继续添加</span>
+      <input id="fileInput" type="file" accept=".fit,.gpx,application/octet-stream,application/gpx+xml" multiple hidden />
+    </section>
+
+    <section id="listSection" hidden>
+      <div class="list-header">
+        <span id="countLabel">已处理 0 个文件</span>
+        <button type="button" id="clearBtn" class="text-btn">清空列表</button>
+      </div>
+      <div id="fileList" class="file-list"></div>
+    </section>
+
+    <footer class="footer">
+      <span>所有二进制解析与 CRC-16 校验均在浏览器内存中完成，不上传任何运动隐私数据。</span>
+    </footer>
+  </main>
+
+  <!-- 高级设置弹窗 / 抽屉 -->
+  <div id="settingsModal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h2 id="settingsTitle">高级设置</h2>
+        <button type="button" id="closeSettingsBtn" class="icon-btn icon-btn-sm" aria-label="关闭设置">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
+      <div class="modal-body">
+        <div class="setting-block">
+          <label class="option-row">
+            <input type="checkbox" id="appleFixToggle" checked />
+            <span>
+              <strong>Apple 健身首段纠偏（Skip 48）</strong>
+              <small>仅在 WGS-84 → GCJ-02 生效。规避 iOS 18+ 健身 App 对前 48 个轨迹点自动二次加偏的系统 Bug（FB25306175），使起终点与跑道首尾无缝贴合。</small>
+            </span>
+          </label>
+
+          <div id="skipControls" class="skip-controls">
+            <div class="skip-input-wrap">
+              <label for="skipCountInput">保留前</label>
+              <input type="number" id="skipCountInput" min="0" max="200" value="48" inputmode="numeric" />
+              <span>点 WGS-84</span>
+            </div>
+            <div class="preset-group">
+              <button type="button" class="preset-btn active" data-skip="48">48点 (推荐)</button>
+              <button type="button" class="preset-btn" data-skip="0">全量转换</button>
+            </div>
+          </div>
+        </div>
+
+        <p class="setting-note">修改设置后，已导入的文件会自动按新参数即时重新计算。</p>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" id="doneSettingsBtn" class="btn btn-primary">完成</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 批量操作栏（文件数 >= 2 时展示） -->
+  <div id="batchBar" class="batch-bar" hidden>
+    <div class="batch-bar-inner">
+      <button type="button" id="batchZipBtn" class="btn btn-primary">全部打包下载 (.zip)</button>
+      <button type="button" id="batchClearBtn" class="btn">清空列表</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="./js/coordTransform.js"></script>
+  <script src="./js/fitPatcher.js"></script>
+  <script src="./js/gpxPatcher.js"></script>
+  <script src="./js/miniZip.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>

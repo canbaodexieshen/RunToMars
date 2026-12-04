@@ -1,0 +1,5 @@
+# 本地测试轨迹数据（避免个人真实定位轨迹被误提交至公开 GitHub 仓库）
+test-samples/
+test-output/
+.DS_Store
+Thumbs.db
